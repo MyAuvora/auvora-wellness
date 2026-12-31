@@ -1,50 +1,67 @@
-# React + TypeScript + Vite
+# Auvora Wellness CRM
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Production foundation for **Auvora Wellness CRM — Chiropractic & Physical Therapy Practice Management**. This repository is independent from the Auvora Fitness, Recovery, Microschool, and EPIC products.
 
-Currently, two official plugins are available:
+## Architecture
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+- `frontend/`: React 18, TypeScript, Vite, React Router, and Clerk-compatible authentication
+- `backend/`: FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, and Clerk JWT verification
+- `docker-compose.yml`: local PostgreSQL, migration-gated API, demo seed, and Vite development server
 
-## Expanding the ESLint configuration
+Tenant-owned rows carry `organization_id`. Request-scoped SQLAlchemy sessions enforce tenant reads and writes, and PostgreSQL row-level security provides the final database boundary. Schema migrations use a separate database role from the running application.
 
-If you are developing a production application, we recommend updating the configuration to enable type aware lint rules:
+## Local development with Docker
 
-- Configure the top-level `parserOptions` property like this:
-
-```js
-export default tseslint.config({
-  languageOptions: {
-    // other options...
-    parserOptions: {
-      project: ['./tsconfig.node.json', './tsconfig.app.json'],
-      tsconfigRootDir: import.meta.dirname,
-    },
-  },
-})
+```bash
+cp .env.example .env
+docker compose up --build
 ```
 
-- Replace `tseslint.configs.recommended` to `tseslint.configs.recommendedTypeChecked` or `tseslint.configs.strictTypeChecked`
-- Optionally add `...tseslint.configs.stylisticTypeChecked`
-- Install [eslint-plugin-react](https://github.com/jsx-eslint/eslint-plugin-react) and update the config:
+The stack starts PostgreSQL, applies Alembic migrations, grants the restricted runtime role access, seeds fictional Unwind Chiropractic & Wellness data, then starts the API and frontend.
 
-```js
-// eslint.config.js
-import react from 'eslint-plugin-react'
+- Frontend: `http://localhost:5173`
+- API: `http://localhost:8000`
+- Health: `http://localhost:8000/health`
+- Liveness: `http://localhost:8000/health/live`
+- Readiness: `http://localhost:8000/health/ready`
 
-export default tseslint.config({
-  // Set the react version
-  settings: { react: { version: '18.3' } },
-  plugins: {
-    // Add the react plugin
-    react,
-  },
-  rules: {
-    // other rules...
-    // Enable its recommended rules
-    ...react.configs.recommended.rules,
-    ...react.configs['jsx-runtime'].rules,
-  },
-})
+Stop the stack with `docker compose down`. Add `--volumes` only when you intentionally want to discard the local PostgreSQL data.
+
+## Direct checks
+
+```bash
+cd backend
+poetry install
+poetry run ruff format --check .
+poetry run ruff check .
+poetry run mypy app
+poetry run pytest
+poetry run python -m compileall -q app tests scripts
+poetry run pip-audit
+
+cd ../frontend
+npm ci
+npm run lint
+npm run typecheck
+npm run build
 ```
+
+## Authentication
+
+Local development can use the fictional development identity headers implemented by the backend. Set `VITE_CLERK_PUBLISHABLE_KEY`, `CLERK_ISSUER`, and `CLERK_AUDIENCE` to exercise Clerk authentication. Development identities are automatically disabled in production.
+
+## Database changes
+
+Create and test Alembic migrations using the schema-owner connection. The running API must use the restricted `DATABASE_URL` role. PostgreSQL is required for RLS and resource-reservation exclusion-constraint verification; SQLite is only a fast unit-test fallback.
+
+Do not store production credentials in repository files. Use environment variables or the deployment platform's secret store.
+
+## Production operations
+
+The API fails closed in production unless Clerk, PostgreSQL, HTTPS CORS, trusted
+hosts, and separate migration/runtime database roles are configured. Requests
+receive trace IDs and emit structured request logs without query strings.
+
+PostgreSQL backup, checksum verification, restore-drill, monitoring, deployment,
+rollback, and incident procedures are documented in
+[`docs/operations.md`](docs/operations.md).

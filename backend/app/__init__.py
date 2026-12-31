@@ -1,1 +1,1 @@
-# Auvora Wellness CRM Backend
+"""Auvora Wellness CRM backend application package."""
