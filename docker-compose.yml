@@ -1,0 +1,85 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: auvora_wellness
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - recovery_postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/001-roles.sql:/docker-entrypoint-initdb.d/001-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d auvora_wellness"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql+psycopg://auvora_app:auvora_app@postgres:5432/auvora_wellness
+      MIGRATION_DATABASE_URL: postgresql+psycopg://auvora_schema_owner:auvora_schema_owner@postgres:5432/auvora_wellness
+      ALLOWED_ORIGINS: http://localhost:5173
+      ALLOWED_HOSTS: localhost,127.0.0.1,backend
+      ALLOW_DEVELOPMENT_IDENTITY: "true"
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/app:/app/app:ro
+      - ./backend/alembic:/app/alembic:ro
+      - ./backend/scripts:/app/scripts:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command: >-
+      sh -c "python -m scripts.migrate_and_grant &&
+      python -m scripts.seed_demo &&
+      exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --no-access-log"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  frontend:
+    build:
+      context: ./frontend
+      target: development
+    environment:
+      VITE_API_URL: ""
+      VITE_DEVELOPMENT_ORGANIZATION_ID: org_wellness_demo
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - recovery_frontend_node_modules:/app/node_modules
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  recovery_postgres_data:
+  recovery_frontend_node_modules:

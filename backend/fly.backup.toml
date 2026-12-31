@@ -1,0 +1,9 @@
+# Image build config for the nightly backup worker (see docs/operations.md).
+# The worker is a scheduled Machine, not a service: build with
+#   flyctl deploy --config fly.backup.toml --build-only --push --image-label <label>
+# and run it with `flyctl machine run ... --schedule daily`.
+app = 'auvora-wellness-crm-backup'
+primary_region = 'iad'
+
+[build]
+  dockerfile = 'Dockerfile.backup'

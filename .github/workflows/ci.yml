@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, devin/1765301553-auvora-wellness-crm-demo]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20.19.0
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Build hardened production image
+        run: |
+          docker build --target production -t auvora-wellness-frontend-ci .
+          test "$(docker image inspect auvora-wellness-frontend-ci --format '{{.Config.User}}')" = "101"
+
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: auvora_wellness
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d auvora_wellness"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgresql+psycopg://auvora_app:auvora_app@localhost:5432/auvora_wellness
+      MIGRATION_DATABASE_URL: postgresql+psycopg://auvora_schema_owner:auvora_schema_owner@localhost:5432/auvora_wellness
+      BACKUP_DATABASE_URL: postgresql+psycopg://auvora_backup:auvora_backup@localhost:5432/auvora_wellness
+      ENVIRONMENT: development
+      ALLOW_DEVELOPMENT_IDENTITY: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: abatilo/actions-poetry@v4
+        with:
+          poetry-version: 1.8.5
+      - run: poetry install --no-interaction
+      - name: Create restricted database roles
+        working-directory: .
+        env:
+          PGPASSWORD: postgres
+        run: >-
+          psql -h localhost -U postgres -d auvora_wellness -v ON_ERROR_STOP=1 -c
+          "CREATE ROLE auvora_schema_owner LOGIN PASSWORD 'auvora_schema_owner';
+          CREATE ROLE auvora_app LOGIN PASSWORD 'auvora_app' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+          CREATE ROLE auvora_backup LOGIN PASSWORD 'auvora_backup'
+          NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT BYPASSRLS;
+          GRANT CONNECT, CREATE ON DATABASE auvora_wellness TO auvora_schema_owner;
+          GRANT CONNECT ON DATABASE auvora_wellness TO auvora_app, auvora_backup;
+          GRANT ALL ON SCHEMA public TO auvora_schema_owner;
+          GRANT USAGE ON SCHEMA public TO auvora_app, auvora_backup;
+          GRANT SELECT ON ALL TABLES IN SCHEMA public TO auvora_backup;
+          GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO auvora_backup;
+          ALTER DEFAULT PRIVILEGES FOR ROLE auvora_schema_owner IN SCHEMA public
+          GRANT SELECT ON TABLES TO auvora_backup;
+          ALTER DEFAULT PRIVILEGES FOR ROLE auvora_schema_owner IN SCHEMA public
+          GRANT SELECT ON SEQUENCES TO auvora_backup;"
+      - run: poetry run ruff format --check .
+      - run: poetry run ruff check .
+      - run: poetry run mypy app
+      - run: poetry run pytest -q
+      - run: poetry run python -m compileall -q app tests scripts
+      - run: poetry run pip-audit
+      - name: Verify Alembic upgrade and downgrade
+        run: |
+          poetry run python -m scripts.migrate_and_grant
+          poetry run alembic downgrade base
+          poetry run python -m scripts.migrate_and_grant
+      - name: Verify PostgreSQL RLS and reservation exclusion
+        env:
+          POSTGRES_TEST_DATABASE_URL: postgresql+psycopg://auvora_app:auvora_app@localhost:5432/auvora_wellness
+        run: poetry run pytest -q tests/test_postgres_integration.py
+      - name: Install PostgreSQL 16 client tools matching the server and backup worker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-16
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - name: Verify PostgreSQL backup and disposable restore
+        env:
+          PGPASSWORD: postgres
+        run: |
+          pg_dump --version | grep -q " 16\."
+          pg_restore --version | grep -q " 16\."
+          snapshot_directory="$(mktemp -d)"
+          poetry run python -m scripts.database_snapshot backup \
+            --output-dir "$snapshot_directory" --keep 2
+          snapshot="$(find "$snapshot_directory" -name '*.dump' -type f)"
+          poetry run python -m scripts.database_snapshot verify "$snapshot"
+          createdb -h localhost -U postgres -O auvora_schema_owner auvora_wellness_restore_drill
+          DATABASE_URL="postgresql+psycopg://auvora_app:auvora_app@localhost:5432/auvora_wellness_restore_drill" \
+            MIGRATION_DATABASE_URL="postgresql+psycopg://auvora_schema_owner:auvora_schema_owner@localhost:5432/auvora_wellness_restore_drill" \
+            poetry run python -m scripts.database_snapshot restore "$snapshot" \
+              --confirm-database auvora_wellness_restore_drill \
+              --allow-different-database
+          dropdb -h localhost -U postgres auvora_wellness_restore_drill
+      - name: Verify API startup and health
+        run: |
+          poetry run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log &
+          for attempt in {1..20}; do
+            if curl --fail --silent http://127.0.0.1:8000/health/ready; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Build hardened production image
+        run: |
+          docker build -t auvora-wellness-backend-ci .
+          test "$(docker image inspect auvora-wellness-backend-ci --format '{{.Config.User}}')" = "auvora"

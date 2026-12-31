@@ -1,16 +1,71 @@
 [tool.poetry]
 name = "auvora-wellness-backend"
 version = "0.1.0"
-description = "Auvora Wellness CRM Backend"
+description = "Auvora Wellness CRM backend: chiropractic and physical therapy practice management"
 authors = ["Devin AI <158243242+devin-ai-integration[bot]@users.noreply.github.com>"]
 readme = "README.md"
+packages = [{ include = "app" }]
 
 [tool.poetry.dependencies]
 python = "^3.12"
-fastapi = {extras = ["standard"], version = "^0.121.2"}
-psycopg = {extras = ["binary"], version = "^3.2.12"}
-openai = "^2.15.0"
-python-dotenv = "^1.2.1"
+fastapi = "0.163.1"
+uvicorn = { extras = ["standard"], version = ">=0.34,<0.55" }
+sqlalchemy = "^2.0.36"
+alembic = "^1.14.0"
+psycopg = { extras = ["binary"], version = "^3.2.3" }
+pydantic = "2.14.3"
+pydantic-settings = "^2.7.0"
+python-dotenv = "^1.0.1"
+httpx = "^0.28.1"
+pyjwt = {version = "^2.15.1", extras = ["crypto"]}
+markupsafe = "3.0.4"
+opentelemetry-api = "1.45.2"
+pycparser = "3.12"
+tzdata = "2026.6"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^9.1.1"
+pytest-asyncio = "^1.4.0"
+ruff = ">=0.8.4,<0.18.0"
+mypy = ">=1.14,<3.0"
+pip-audit = "^2.9.0"
+urllib3 = "^2.8.0"
+setuptools = "^84.1.0"
+filelock = "^4.3.0"
+iniconfig = "2.3.1"
+platformdirs = "4.14.5"
+tomli = "2.5.0"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"alembic/versions/*.py" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+strict_equality = true
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    "error::DeprecationWarning",
+    "ignore:The anyio.abc.BlockingPortal alias is deprecated:DeprecationWarning",
+]
 
 [build-system]
 requires = ["poetry-core"]
